@@ -11,7 +11,7 @@ import Feather from '@expo/vector-icons/Feather';
 import * as Clipboard from 'expo-clipboard';
 import * as Linking from 'expo-linking';
 import React, { useState } from 'react';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { Page } from '../../components/Page';
 import { PersonCheck } from '../../components/PersonCheck';
 import { Button, Field, FormError, SectionTitle } from '../../components/ui';
@@ -25,9 +25,12 @@ function InviteCard() {
   const [copied, setCopied] = useState(false);
   if (!inviteCode) return null;
 
-  // Volledige link naar het invite-scherm. Op web wordt dit bv. https://<site>/invite/<code>,
+  // Volledige link naar het invite-scherm. Op web wordt dit bv. https://<site>/bubbel/invite/<code>,
   // in de app een link die Moments zelf opent.
-  const link = Linking.createURL(`/invite/${inviteCode}`);
+  // createURL houdt op web geen rekening met de base URL (de submap op GitHub Pages),
+  // dus die zetten we er zelf voor. EXPO_BASE_URL wordt bij het bouwen ingevuld (bv. "/bubbel").
+  const base = Platform.OS === 'web' ? (process.env.EXPO_BASE_URL ?? '').replace(/\/$/, '') : '';
+  const link = Linking.createURL(`${base}/invite/${inviteCode}`);
   const message = `Hey! Ik zit op Moments, zo zie je wanneer ik vrij ben. Doe mee: ${link}`;
 
   const copy = async () => {

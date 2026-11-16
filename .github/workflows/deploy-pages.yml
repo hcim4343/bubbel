@@ -1,0 +1,67 @@
+# Bouwt de web-versie van Moments en zet ze op GitHub Pages.
+#
+# Draait automatisch bij elke push naar main (en kan ook met de hand gestart worden
+# via het tabblad Actions > "Deploy naar GitHub Pages" > Run workflow).
+#
+# Eenmalig instellen op GitHub: Settings > Pages > Build and deployment > Source:
+# kies "GitHub Actions" (niet "Deploy from a branch", anders toont Pages de README).
+name: Deploy naar GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Rechten die nodig zijn om naar GitHub Pages te publiceren.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# Nooit twee deploys tegelijk; een nieuwe push annuleert een oudere die nog bezig is.
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Afhankelijkheden installeren
+        run: npm ci
+
+      - name: Web-versie bouwen
+        # De site staat op https://<gebruiker>.github.io/<repo>/, dus de base URL is "/<repo>".
+        # app.config.js leest deze variabele en zet experiments.baseUrl.
+        env:
+          EXPO_WEB_BASE_URL: /${{ github.event.repository.name }}
+        run: npx expo export -p web
+
+      - name: Klaarmaken voor GitHub Pages
+        # 404.html = kopie van index.html: zo werken directe links zoals /bubbel/invite/<code>
+        # ook (GitHub Pages kent die pagina's niet en toont dan 404.html, waarna de app de
+        # juiste pagina laadt). .nojekyll zorgt dat mappen met een _ (zoals _expo) meekomen.
+        run: |
+          cp dist/index.html dist/404.html
+          touch dist/.nojekyll
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
