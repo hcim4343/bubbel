@@ -42,6 +42,9 @@ jobs:
         # app.config.js leest deze variabele en zet experiments.baseUrl.
         env:
           EXPO_WEB_BASE_URL: /${{ github.event.repository.name }}
+          # Adres van de Moments-server op Railway. Stel in via GitHub: Settings >
+          # Secrets and variables > Actions > Variables > New variable "API_URL".
+          EXPO_PUBLIC_API_URL: ${{ vars.API_URL }}
         run: npx expo export -p web
 
       - name: Klaarmaken voor GitHub Pages

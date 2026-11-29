@@ -1,15 +1,16 @@
 /**
  * me.tsx – het tabblad "ik" (route "/me").
  *
- * Toont je account, laat je gebruikersnaam en wachtwoord wijzigen (via "✎ wijzig")
- * en je kunt hier uitloggen.
+ * Toont je account. Naam, gsm-nummer en wachtwoord wijzig je elk apart, met de
+ * "wijzig"-knop naast dat gegeven. Daaronder je meldingsinstellingen, en je kunt hier uitloggen.
  *
  * Alleen bereikbaar als je ingelogd bent (zie de route guard in src/app/_layout.tsx).
  */
 import React, { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EditAccount } from '../../components/EditAccount';
+import { AccountField, EditAccount } from '../../components/EditAccount';
+import { NotificationSettings } from '../../components/NotificationSettings';
 import { Note, Scene } from '../../components/Scene';
 import { Button } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
@@ -18,8 +19,15 @@ import { colors, fonts } from '../../lib/theme';
 export default function MeScreen() {
   const { user, logOut } = useAuth();
   const insets = useSafeAreaInsets(); // ruimte voor notch/statusbalk en navigatiebalk
-  const [editing, setEditing] = useState(false); // is het wijzig-formulier open?
+  // Welk gegeven je aan het wijzigen bent (null = geen formulier open).
+  const [editing, setEditing] = useState<AccountField | null>(null);
   const [saved, setSaved] = useState(false); // toon "opgeslagen ✓" na een geslaagde wijziging
+
+  /** Opent het formulier voor één gegeven. */
+  const edit = (f: AccountField) => {
+    setSaved(false);
+    setEditing(f);
+  };
   // Kan heel kort gebeuren tijdens het uitloggen, vóór de app naar /login springt.
   if (!user) return null;
   return (
@@ -42,50 +50,56 @@ export default function MeScreen() {
         {editing ? (
           // Wijzig-formulier, op de plaats van de accountkaart.
           <EditAccount
+            field={editing}
             onDone={(didSave) => {
-              setEditing(false);
+              setEditing(null);
               setSaved(didSave);
             }}
           />
         ) : (
           // Accountkaart: je gegevens + de knop om ze te wijzigen.
           <View style={st.card}>
-            <View style={st.cardHead}>
-              <Text style={st.cardLabel}>jouw account</Text>
-              <Pressable
-                onPress={() => {
-                  setSaved(false);
-                  setEditing(true);
-                }}
-                accessibilityRole="button"
-                hitSlop={10} // maakt het aantikbare vlak iets groter dan de knop zelf
-                style={st.edit}
-              >
-                <Text style={st.editText}>✎ wijzig</Text>
-              </Pressable>
-            </View>
-            <Row k="Gebruikersnaam" v={user.username} />
+            <Text style={st.cardLabel}>jouw account</Text>
+            <Row k="Naam" v={user.username} onEdit={() => edit('username')} />
+            <Row k="Gsm-nummer" v={user.phone} onEdit={() => edit('phone')} />
             {/* Het wachtwoord zelf kennen we niet (alleen de hash), dus tonen we puntjes */}
-            <Row k="Wachtwoord" v="••••••••" />
-            <Row k="Gsm-nummer" v={user.phone} />
+            <Row k="Wachtwoord" v="••••••••" onEdit={() => edit('password')} />
             {saved ? <Text style={st.saved}>opgeslagen ✓</Text> : null}
           </View>
         )}
         {/* Tijdens het wijzigen verbergen we de rest, zodat de aandacht op het formulier ligt */}
         {!editing ? (
-          <Button label="Log uit" kind="quiet" onPress={logOut} />
+          <>
+            {/* Meldingen: aan/uit, rustige uren, standaardgeluid en -kleur */}
+            <NotificationSettings />
+            <Button label="Log uit" kind="quiet" onPress={logOut} />
+          </>
         ) : null}
       </View>
     </ScrollView>
   );
 }
 
-/** Eén regel op de accountkaart: een klein label (`k`) met daaronder de waarde (`v`). */
-function Row({ k, v }: { k: string; v: string }) {
+/**
+ * Eén regel op de accountkaart: een klein label (`k`), daaronder de waarde (`v`),
+ * en rechts een "wijzig"-knop die het formulier voor dat ene gegeven opent.
+ */
+function Row({ k, v, onEdit }: { k: string; v: string; onEdit: () => void }) {
   return (
-    <View style={st.row}>
-      <Text style={st.k}>{k}</Text>
-      <Text style={st.v}>{v}</Text>
+    <View style={[st.row, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+      <View style={{ flex: 1 }}>
+        <Text style={st.k}>{k}</Text>
+        <Text style={st.v}>{v}</Text>
+      </View>
+      <Pressable
+        onPress={onEdit}
+        accessibilityRole="button"
+        accessibilityLabel={`${k} wijzigen`}
+        hitSlop={10} // maakt het aantikbare vlak iets groter dan de knop zelf
+        style={st.edit}
+      >
+        <Text style={st.editText}>✎ wijzig</Text>
+      </Pressable>
     </View>
   );
 }
@@ -106,7 +120,6 @@ const st = StyleSheet.create({
     shadowOffset: { width: 0, height: 5 },
     elevation: 3,
   },
-  cardHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   cardLabel: { fontFamily: fonts.hand, fontSize: 24, color: colors.clay },
   // "✎ wijzig"-knop: klein, rond, met een rand.
   edit: { borderWidth: 1.5, borderColor: colors.ink, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 4 },

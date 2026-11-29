@@ -3,8 +3,8 @@
  *
  * Doet drie dingen:
  * 1. Laadt de lettertypes; tot die klaar zijn tonen we een laadicoontje.
- * 2. Zet <AuthProvider> en <DataProvider> rond alles, zodat elk scherm useAuth() en
- *    useData() kan gebruiken.
+ * 2. Zet <AuthProvider>, <DataProvider> en <NotificationsProvider> rond alles, zodat elk
+ *    scherm useAuth(), useData() en useNotifications() kan gebruiken.
  * 3. Bepaalt welke schermen je mag zien (de "route guard"):
  *    - ingelogd    → alleen de tabbladen in de map (tabs)/ (home, delen, bubbels, ik)
  *    - uitgelogd   → alleen `login` en `register`
@@ -22,6 +22,7 @@ import React from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { AuthProvider, useAuth } from '../lib/auth';
 import { DataProvider } from '../lib/data';
+import { NotificationsProvider } from '../lib/notifications';
 import { colors, fontFiles } from '../lib/theme';
 
 /** Eenvoudig laadscherm: een draaiend icoontje in het midden. */
@@ -66,6 +67,8 @@ export default function RootLayout() {
     <AuthProvider>
       {/* Vrienden, bubbels en momenten; staat hier zodat ook het invite-scherm erbij kan */}
       <DataProvider>
+      {/* Meldingen bij nieuwe momenten + je meldingsinstellingen */}
+      <NotificationsProvider>
       {/* Donkere icoontjes in de statusbalk (klok, batterij), want onze achtergrond is licht */}
       <StatusBar style="dark" />
       {/* Op web: houd de app smal (max. 480px) en gecentreerd, zoals een telefoon,
@@ -75,6 +78,7 @@ export default function RootLayout() {
           {fontsLoaded ? <Routes /> : <Loading />}
         </View>
       </View>
+      </NotificationsProvider>
       </DataProvider>
     </AuthProvider>
   );

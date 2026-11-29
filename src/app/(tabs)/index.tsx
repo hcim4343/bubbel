@@ -4,7 +4,8 @@
  * Toont de actieve momenten van mensen die jou in een van hun bubbels hebben
  * gezet, gesorteerd op tijd (wie het eerst vrij is, staat bovenaan).
  * Bovenaan staan je eigen momenten (het kunnen er meerdere zijn), elk met een knop
- * "geregeld" en de emoji-reacties van je vrienden (alleen jij ziet die).
+ * "geregeld", de emoji-reacties van je vrienden en (als je een aantal koos) hoeveel
+ * plekken er nog vrij zijn. Alleen jij ziet die reacties en dat aantal.
  * Op de momenten van anderen kun je zelf met een emoji reageren.
  * Naar beneden vegen ververst de lijst.
  */
@@ -15,14 +16,14 @@ import { MomentCard } from '../../components/MomentCard';
 import { Page } from '../../components/Page';
 import { Button } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { useData } from '../../lib/data';
+import { spotsLeft, useData } from '../../lib/data';
 import { emojisFor, feelingsOf, feelingText } from '../../lib/feelings';
 import { colors, fonts } from '../../lib/theme';
 import { describeTime } from '../../lib/time';
 
 export default function HomeScreen() {
   const { user } = useAuth();
-  const { feed, myMoments, personById, now, reload, endMyMoment, react, myReactionTo } = useData();
+  const { feed, myMoments, personById, now, reload, endMyMoment, react, myReactionTo, recordContact } = useData();
 
   // Telkens je naar dit tabblad gaat, opnieuw inlezen: misschien deelde iemand intussen iets.
   useFocusEffect(
@@ -39,6 +40,7 @@ export default function HomeScreen() {
           <Text style={st.mineHeading}>jij deelt nu</Text>
           {myMoments.map((m) => {
             const fs = feelingsOf(m);
+            const left = spotsLeft(m); // null = geen aantal gekozen
             return (
               <View key={m.id}>
                 <View style={st.mine}>
@@ -51,6 +53,15 @@ export default function HomeScreen() {
                     <Text style={st.doneText}>geregeld ✓</Text>
                   </Pressable>
                 </View>
+
+                {/* Plekken: hoeveel mensen nog kunnen aansluiten (alleen jij ziet dit) */}
+                {left !== null ? (
+                  <Text style={[st.spots, left === 0 && { color: colors.moss }]}>
+                    {left === 0
+                      ? `vol! ${m.spots} van ${m.spots} namen contact op 🎉`
+                      : `nog ${left} van ${m.spots} ${m.spots === 1 ? 'plek' : 'plekken'} vrij`}
+                  </Text>
+                ) : null}
 
                 {/* Reacties van vrienden op dit moment: alleen jij ziet ze. Geen reacties = niets tonen. */}
                 {m.reactions?.length ? (
@@ -89,6 +100,7 @@ export default function HomeScreen() {
               index={i}
               myReaction={myReactionTo(m)}
               onReact={(emoji) => react(m.id, emoji)}
+              onContact={(via) => recordContact(m.id, via)}
             />
           ) : null;
         })
@@ -124,6 +136,7 @@ const st = StyleSheet.create({
     paddingVertical: 4,
   },
   reactionName: { fontFamily: fonts.hand, fontSize: 18, color: colors.ink },
+  spots: { fontFamily: fonts.hand, fontSize: 19, color: colors.clay, marginTop: 6, paddingHorizontal: 12 },
   mineHeading: { fontFamily: fonts.hand, fontSize: 22, color: colors.clay, marginBottom: -4 },
   mineText: { fontFamily: fonts.serif, fontSize: 16, color: colors.ink },
   done: { backgroundColor: colors.moss, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 7 },

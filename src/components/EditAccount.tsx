@@ -1,131 +1,162 @@
 /**
- * EditAccount.tsx – formulier om je gebruikersnaam en/of wachtwoord te wijzigen.
+ * EditAccount.tsx – formulier om één gegeven van je account te wijzigen:
+ * je naam, je gsm-nummer óf je wachtwoord (elk apart).
  *
- * Verschijnt op het welkomstscherm (src/app/index.tsx) als je op "✎ wijzig" tikt.
- * - Laat je "Nieuw wachtwoord" leeg, dan blijft je huidige wachtwoord behouden.
- * - Opslaan vraagt ALTIJD je huidige wachtwoord, zodat niemand anders die even je
- *   gsm vastheeft je account kan overnemen.
+ * Verschijnt op het tabblad "ik" (src/app/(tabs)/me.tsx) als je bij een gegeven op
+ * "wijzig" tikt. Opslaan vraagt ALTIJD je huidige wachtwoord, zodat niemand anders
+ * die even je gsm vastheeft je account kan overnemen.
  */
 import React, { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { AuthError, useAuth } from '../lib/auth';
 import { colors, fonts } from '../lib/theme';
-import { USERNAME_RULE, normalizeUsername, validatePassword, validateUsername } from '../lib/validation';
+import {
+  normalizePhone,
+  normalizeUsername,
+  USERNAME_RULE,
+  validatePassword,
+  validatePhone,
+  validateUsername,
+} from '../lib/validation';
 import { Button, Field, FormError } from './ui';
 
-/** De velden van dit formulier. */
-type F = 'username' | 'newPassword' | 'confirm' | 'currentPassword';
+/** Welk gegeven je wijzigt. */
+export type AccountField = 'username' | 'phone' | 'password';
+
+/** Velden in dit formulier. */
+type F = 'value' | 'confirm' | 'currentPassword';
+
+/** Teksten per gegeven. */
+const TITLES: Record<AccountField, string> = {
+  username: 'naam wijzigen',
+  phone: 'gsm-nummer wijzigen',
+  password: 'wachtwoord wijzigen',
+};
 
 /**
- * `onDone(saved)` wordt aangeroepen als het formulier sluit:
- * `true` na succesvol opslaan, `false` bij Annuleer.
+ * - `field`: welk gegeven je wijzigt
+ * - `onDone(saved)`: wordt aangeroepen als het formulier sluit (`true` na opslaan, `false` bij Annuleer)
  */
-export function EditAccount({ onDone }: { onDone: (saved: boolean) => void }) {
+export function EditAccount({ field, onDone }: { field: AccountField; onDone: (saved: boolean) => void }) {
   const { user, updateAccount } = useAuth();
 
-  // Wat er in de velden staat. De gebruikersnaam begint ingevuld met de huidige naam.
-  const [v, setV] = useState({ username: user?.username ?? '', newPassword: '', confirm: '', currentPassword: '' });
-  // Welke velden de gebruiker al verlaten heeft: pas dan tonen we hun fout (niet al tijdens het typen).
-  const [touched, setTouched] = useState<Record<F, boolean>>({ username: false, newPassword: false, confirm: false, currentPassword: false });
-  // Fouten die pas bij het opslaan blijken (bv. "naam al bezet", "huidig wachtwoord klopt niet").
+  // Startwaarde: je huidige naam of nummer (een wachtwoord kennen we niet, dus leeg).
+  const initial = field === 'username' ? user?.username ?? '' : field === 'phone' ? user?.phone ?? '' : '';
+  const [v, setV] = useState<Record<F, string>>({ value: initial, confirm: '', currentPassword: '' });
+  // Welke velden de gebruiker al verlaten heeft: pas dan tonen we hun fout.
+  const [touched, setTouched] = useState<Record<F, boolean>>({ value: false, confirm: false, currentPassword: false });
+  // Fouten die pas bij het opslaan blijken (bv. "nummer al in gebruik", "huidig wachtwoord klopt niet").
   const [serverErr, setServerErr] = useState<Partial<Record<F, string>>>({});
-  // Algemene fout voor het hele formulier.
   const [formErr, setFormErr] = useState<string | null>(null);
-  // true terwijl we aan het opslaan zijn (knop toont dan een laadicoontje).
   const [busy, setBusy] = useState(false);
 
-  // Wat wil de gebruiker eigenlijk veranderen?
-  const usernameChanged = normalizeUsername(v.username) !== user?.username;
-  const passwordChanged = v.newPassword.length > 0 || v.confirm.length > 0;
-  const nothingChanged = !usernameChanged && !passwordChanged;
+  // Is er echt iets veranderd?
+  const changed =
+    field === 'username'
+      ? normalizeUsername(v.value) !== user?.username
+      : field === 'phone'
+        ? normalizePhone(v.value) !== user?.phone
+        : v.value.length > 0;
 
-  // Huidige fout per veld (null = in orde). Wachtwoordregels gelden alleen als je een nieuw wachtwoord invult.
+  // Huidige fout per veld (null = in orde).
   const errors: Record<F, string | null> = {
-    username: serverErr.username ?? validateUsername(v.username),
-    newPassword: passwordChanged ? validatePassword(v.newPassword) : null,
-    confirm: passwordChanged && v.confirm !== v.newPassword ? 'De wachtwoorden zijn niet hetzelfde.' : null,
+    value:
+      serverErr.value ??
+      (field === 'username' ? validateUsername(v.value) : field === 'phone' ? validatePhone(v.value) : validatePassword(v.value)),
+    confirm: field === 'password' && v.confirm !== v.value ? 'De wachtwoorden zijn niet hetzelfde.' : null,
     currentPassword: serverErr.currentPassword ?? (v.currentPassword ? null : 'Vul je huidige wachtwoord in.'),
   };
-  const valid = Object.values(errors).every((e) => !e) && !nothingChanged;
-  // De fout die we effectief tonen: alleen voor velden die al "aangeraakt" zijn.
+  const valid = Object.values(errors).every((e) => !e);
   const shown = (f: F) => (touched[f] ? errors[f] : null);
 
-  // Maakt een onChangeText-handler voor veld `f`. Bij typen verdwijnen oude fouten van dat veld.
+  // Handlers per veld: bij typen verdwijnen oude fouten, bij verlaten tonen we de fout.
   const set = (f: F) => (val: string) => {
     setV((s) => ({ ...s, [f]: val }));
     setServerErr((s) => ({ ...s, [f]: undefined }));
     setFormErr(null);
   };
-  // Maakt een onBlur-handler: markeert het veld als aangeraakt zodra je het verlaat.
   const blur = (f: F) => () => setTouched((s) => ({ ...s, [f]: true }));
 
   const save = async () => {
-    // Bij opslaan tonen we alle fouten, ook van velden die je nog niet aanraakte.
-    setTouched({ username: true, newPassword: true, confirm: true, currentPassword: true });
-    if (nothingChanged) {
+    setTouched({ value: true, confirm: true, currentPassword: true });
+    if (!changed) {
       setFormErr('Je hebt nog niets gewijzigd.');
       return;
     }
     if (!valid || busy) return;
     setBusy(true);
     try {
-      // Alleen meesturen wat echt veranderd is.
+      // Alleen het ene gegeven meesturen dat je wijzigt.
       await updateAccount({
         currentPassword: v.currentPassword,
-        username: usernameChanged ? v.username : undefined,
-        newPassword: passwordChanged ? v.newPassword : undefined,
+        username: field === 'username' ? v.value : undefined,
+        phone: field === 'phone' ? v.value : undefined,
+        newPassword: field === 'password' ? v.value : undefined,
       });
       onDone(true);
     } catch (e) {
-      // Fout bij een bepaald veld? Toon ze daar. Anders bovenaan het formulier.
-      if (e instanceof AuthError && (e.field === 'username' || e.field === 'currentPassword')) {
-        setServerErr({ [e.field]: e.message });
-      } else {
-        setFormErr(e instanceof Error ? e.message : 'Er ging iets mis. Probeer opnieuw.');
-      }
+      if (e instanceof AuthError && e.field === 'currentPassword') setServerErr({ currentPassword: e.message });
+      else if (e instanceof AuthError && (e.field === 'phone' || e.field === 'username')) setServerErr({ value: e.message });
+      else setFormErr(e instanceof Error ? e.message : 'Er ging iets mis. Probeer opnieuw.');
       setBusy(false);
     }
   };
 
   return (
     <View style={st.card}>
-      <Text style={st.label}>account wijzigen</Text>
-      <View style={{ gap: 24, marginTop: 14 }}>
-        <Field
-          label="Gebruikersnaam"
-          value={v.username}
-          onChangeText={set('username')}
-          onBlur={blur('username')}
-          error={shown('username')}
-          hint={USERNAME_RULE}
-          maxLength={20}
-          autoComplete="username"
-        />
-        <Field
-          label="Nieuw wachtwoord"
-          placeholder="laat leeg om te houden"
-          secure
-          value={v.newPassword}
-          onChangeText={set('newPassword')}
-          onBlur={blur('newPassword')}
-          error={shown('newPassword')}
-          hint={passwordChanged ? 'minstens 8 tekens, met een letter en een cijfer' : undefined}
-          autoComplete="new-password"
-          textContentType="newPassword"
-        />
-        {/* Het herhaalveld verschijnt pas als je een nieuw wachtwoord begint te typen */}
-        {passwordChanged ? (
+      <Text style={st.label}>{TITLES[field]}</Text>
+      <View style={{ gap: 22, marginTop: 12 }}>
+        {/* Het nieuwe gegeven */}
+        {field === 'username' ? (
           <Field
-            label="Herhaal nieuw wachtwoord"
-            secure
-            value={v.confirm}
-            onChangeText={set('confirm')}
-            onBlur={blur('confirm')}
-            error={shown('confirm')}
-            autoComplete="new-password"
-            textContentType="newPassword"
+            label="Nieuwe naam"
+            value={v.value}
+            onChangeText={set('value')}
+            onBlur={blur('value')}
+            error={shown('value')}
+            hint={USERNAME_RULE}
+            maxLength={20}
+            autoFocus
           />
-        ) : null}
+        ) : field === 'phone' ? (
+          <Field
+            label="Nieuw gsm-nummer"
+            placeholder="0470 12 34 56"
+            value={v.value}
+            onChangeText={set('value')}
+            onBlur={blur('value')}
+            error={shown('value')}
+            hint="hiermee log je voortaan in"
+            keyboardType="phone-pad"
+            autoComplete="tel"
+            autoFocus
+          />
+        ) : (
+          <>
+            <Field
+              label="Nieuw wachtwoord"
+              secure
+              value={v.value}
+              onChangeText={set('value')}
+              onBlur={blur('value')}
+              error={shown('value')}
+              hint="minstens 8 tekens, met een letter en een cijfer"
+              autoComplete="new-password"
+              textContentType="newPassword"
+              autoFocus
+            />
+            <Field
+              label="Herhaal nieuw wachtwoord"
+              secure
+              value={v.confirm}
+              onChangeText={set('confirm')}
+              onBlur={blur('confirm')}
+              error={shown('confirm')}
+              autoComplete="new-password"
+              textContentType="newPassword"
+            />
+          </>
+        )}
 
         {/* Huidig wachtwoord in een apart vakje, omdat het altijd nodig is om op te slaan */}
         <View style={st.confirmBox}>
@@ -153,7 +184,7 @@ export function EditAccount({ onDone }: { onDone: (saved: boolean) => void }) {
 }
 
 const st = StyleSheet.create({
-  // Zelfde "vel papier"-kaart als de accountkaart op het welkomstscherm.
+  // Zelfde "vel papier"-kaart als de accountkaart.
   card: {
     backgroundColor: '#FFFBF3',
     borderRadius: 6,

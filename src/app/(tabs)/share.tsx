@@ -7,7 +7,9 @@
  * 2. Wanneer?              nu (optioneel tot een tijd die je kiest), vanaf een tijd, of tussen twee tijden
  *                          (altijd vandaag)
  * 3. Waar?                 optioneel, vrije tekst
- * 4. Met wie?              één of meer van je bubbels. Per aangevinkte bubbel zie je wie
+ *    + Voor hoeveel?       optioneel: voor hoeveel mensen het bedoeld is. Elke vriend die op
+ *                          Bel of WhatsApp tikt, telt een plek af. Alleen jij ziet dat aantal.
+ * 4. Met wie?              één of meer van je bubbels en/of losse vrienden. Per aangevinkte bubbel zie je wie
  *                          erin zit, standaard allemaal aangevinkt. Vink iemand uit en die
  *                          krijgt het moment niet (geen melding, en het staat niet op zijn home).
  * Daarna "Deel moment". Je kunt meerdere momenten tegelijk delen: je vorige
@@ -31,7 +33,7 @@ const LAST_MINUTE = 23 * 60 + 59; // 23:59, het laatste moment van vandaag
 export default function ShareScreen() {
   const { user } = useAuth();
   // `now` komt uit useData (wordt elke 30 s bijgewerkt), zodat we de klok niet tijdens het tekenen lezen.
-  const { myBubbles, myMoments, shareMoment, now, personById } = useData();
+  const { myBubbles, myMoments, shareMoment, now, personById, friends } = useData();
   const nowMin = minutesOfDay(now); // huidige tijd in minuten sinds middernacht
 
   // Keuzes in het formulier. Tijden zijn minuten sinds middernacht (bv. 870 = 14:30).
@@ -46,9 +48,11 @@ export default function ShareScreen() {
   // Bij "Nu" is een eindtijd optioneel: standaard zonder (dan loopt het moment tot middernacht).
   const [nowUntil, setNowUntil] = useState(false);
   const [note, setNote] = useState(''); // optionele extra info bij het gevoel
+  const [spots, setSpots] = useState<number | null>(null); // voor hoeveel mensen (null = maakt niet uit)
   const [place, setPlace] = useState('');
   const [bubbleIds, setBubbleIds] = useState<string[]>([]); // aangevinkte bubbels
-  const [excludedIds, setExcludedIds] = useState<string[]>([]); // uitgevinkte personen
+  const [excludedIds, setExcludedIds] = useState<string[]>([]); // uitgevinkte personen (uit bubbels)
+  const [directIds, setDirectIds] = useState<string[]>([]); // losse vrienden, buiten bubbels om
   const [busy, setBusy] = useState(false);
 
   // Afgeleide waarden.
@@ -59,12 +63,15 @@ export default function ShareScreen() {
   const times = buildTimes(mode, fromMin, mode === 'now' && !nowUntil ? null : toMin);
   const timeOk = times.end > now && times.end > times.start; // tijdvak niet al voorbij
   // Iedereen die het moment echt krijgt: leden van de gekozen bubbels, min de uitgevinkten.
-  const recipients = new Set(
-    myBubbles
+  // Iedereen die het moment echt krijgt: leden van de gekozen bubbels (min de uitgevinkten)
+  // plus de losse vrienden die je aanduidde.
+  const recipients = new Set([
+    ...myBubbles
       .filter((b) => bubbleIds.includes(b.id))
       .flatMap((b) => b.memberIds)
       .filter((id) => !excludedIds.includes(id)),
-  );
+    ...directIds,
+  ]);
   const canShare = !!label && timeOk && recipients.size > 0;
 
   // Hoe het moment bij je vrienden zal verschijnen.
@@ -72,6 +79,9 @@ export default function ShareScreen() {
 
   /** Gevoel aan- of uitvinken (je mag er meerdere kiezen). */
   const toggleFeeling = (f: string) => setPicked((list) => (list.includes(f) ? list.filter((x) => x !== f) : [...list, f]));
+
+  /** Losse vriend aan- of uitvinken. */
+  const toggleDirect = (id: string) => setDirectIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
 
   /** Bubbel aan- of uitvinken. */
   const toggleBubble = (id: string) =>
@@ -93,20 +103,28 @@ export default function ShareScreen() {
       ...times,
       place: place.trim() || undefined,
       note: note.trim() || undefined, // leeg = geen extra info
+      spots: spots ?? undefined, // geen aantal = maakt niet uit
       bubbleIds,
       // Alleen uitgevinkte mensen bewaren die echt in een gekozen bubbel zitten.
-      excludedIds: excludedIds.filter((id) => myBubbles.some((b) => bubbleIds.includes(b.id) && b.memberIds.includes(id))),
+      friendIds: directIds.length ? directIds : undefined,
+      // Alleen uitgevinkte mensen bewaren die echt in een gekozen bubbel zitten en niet
+      // ook rechtstreeks aangeduid zijn (rechtstreeks aangeduid = krijgt het wel).
+      excludedIds: excludedIds.filter(
+        (id) => !directIds.includes(id) && myBubbles.some((b) => bubbleIds.includes(b.id) && b.memberIds.includes(id)),
+      ),
     });
     // Formulier leegmaken voor de volgende keer en naar home gaan.
     setPicked([]);
     setCustomOn(false);
     setCustom('');
     setNote('');
+    setSpots(null);
     setPlace('');
     setMode('now');
     setNowUntil(false);
     setBubbleIds([]);
     setExcludedIds([]);
+    setDirectIds([]);
     setBusy(false);
     router.navigate('/');
   };
@@ -192,22 +210,67 @@ export default function ShareScreen() {
         <Field label="Waar? (optioneel)" placeholder="bv. in de buurt van het station" value={place} onChangeText={setPlace} maxLength={60} />
       </View>
 
+      {/* Voor hoeveel mensen? (optioneel). Standaard "maakt niet uit"; met een aantal telt
+          elke vriend die op Bel of WhatsApp tikt een plek af. Alleen jij ziet dat. */}
+      <View style={st.block}>
+        <Text style={st.small}>Voor hoeveel mensen? (optioneel)</Text>
+        {spots === null ? (
+          <Pressable onPress={() => setSpots(2)} hitSlop={8} accessibilityRole="button" style={{ marginTop: 6 }}>
+            <Text style={st.link}>+ aantal kiezen</Text>
+          </Pressable>
+        ) : (
+          <View style={{ marginTop: 8, gap: 8 }}>
+            <View style={st.stepper}>
+              <Pressable
+                onPress={() => setSpots((n) => Math.max(1, (n ?? 1) - 1))}
+                style={st.stepBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Eén persoon minder"
+              >
+                <Text style={st.stepBtnText}>−</Text>
+              </Pressable>
+              <Text style={st.stepValue}>{spots === 1 ? '1 persoon' : `${spots} personen`}</Text>
+              <Pressable
+                onPress={() => setSpots((n) => Math.min(50, (n ?? 1) + 1))}
+                style={st.stepBtn}
+                accessibilityRole="button"
+                accessibilityLabel="Eén persoon meer"
+              >
+                <Text style={st.stepBtnText}>+</Text>
+              </Pressable>
+            </View>
+            <Text style={st.help}>wie op Bel of WhatsApp tikt, telt af. alleen jij ziet hoeveel er nog over zijn; is het vol, dan verdwijnt je oproep bij de anderen</Text>
+            <Pressable onPress={() => setSpots(null)} hitSlop={8} accessibilityRole="button">
+              <Text style={st.link}>✕ maakt niet uit</Text>
+            </Pressable>
+          </View>
+        )}
+      </View>
+
       {/* 4. Met wie? */}
       <View style={st.block}>
         <SectionTitle>met wie?</SectionTitle>
-        {myBubbles.length === 0 ? (
-          // Zonder bubbels kun je nog niets delen: verwijs naar het bubbels-tabblad.
+        {friends.length === 0 ? (
+          // Zonder vrienden kun je nog met niemand delen: verwijs naar het tabblad om ze uit te nodigen.
           <View style={st.note}>
-            <Text style={st.noteText}>Je hebt nog geen bubbels. Maak er eerst een, bv. met je beste vrienden.</Text>
-            <Button label="Maak een bubbel" kind="quiet" onPress={() => router.navigate('/bubbles')} />
+            <Text style={st.noteText}>Je hebt nog geen vrienden. Nodig eerst iemand uit met je link of code.</Text>
+            <Button label="Vrienden uitnodigen" kind="quiet" onPress={() => router.navigate('/bubbles')} />
           </View>
         ) : (
           <>
-            <View style={st.wrap}>
-              {myBubbles.map((b) => (
-                <Chip key={b.id} label={`${b.name} (${b.memberIds.length})`} selected={bubbleIds.includes(b.id)} onPress={() => toggleBubble(b.id)} />
-              ))}
-            </View>
+            {/* Bubbels: altijd zichtbaar. Zonder bubbels een link om er een te maken. */}
+            <Text style={st.small}>bubbels</Text>
+            {myBubbles.length ? (
+              <View style={[st.wrap, { marginTop: 6 }]}>
+                {myBubbles.map((b) => (
+                  <Chip key={b.id} label={`${b.name} (${b.memberIds.length})`} selected={bubbleIds.includes(b.id)} onPress={() => toggleBubble(b.id)} />
+                ))}
+              </View>
+            ) : (
+              <Pressable onPress={() => router.navigate('/bubbles')} hitSlop={8} accessibilityRole="button" style={{ marginTop: 6 }}>
+                <Text style={st.link}>je hebt nog geen bubbels, + maak er een</Text>
+              </Pressable>
+            )}
 
             {/* Per gekozen bubbel: wie zit erin? Iedereen staat aangevinkt; uitvinken = krijgt het niet. */}
             {myBubbles
@@ -226,7 +289,15 @@ export default function ShareScreen() {
                   ))}
                 </View>
               ))}
-            {bubbleIds.length > 0 ? (
+            {/* Losse vrienden: deel ook (of enkel) met één of meer personen, buiten bubbels om */}
+            <Text style={[st.small, { marginTop: 18 }]}>losse vrienden</Text>
+            <View style={[st.wrap, { marginTop: 6 }]}>
+              {friends.map((f) => (
+                <Chip key={f.id} label={f.username} selected={directIds.includes(f.id)} onPress={() => toggleDirect(f.id)} />
+              ))}
+            </View>
+
+            {recipients.size > 0 ? (
               <Text style={st.help}>
                 {recipients.size === 1 ? '1 persoon krijgt dit moment' : `${recipients.size} personen krijgen dit moment`}
               </Text>
@@ -260,7 +331,21 @@ const st = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, // knopjes naast elkaar, doorlopend op de volgende regel
   block: { marginTop: 28 },
   small: { fontFamily: fonts.sansMedium, fontSize: 13, color: colors.inkSoft },
-  link: { fontFamily: fonts.hand, fontSize: 21, color: colors.clay }, // handgeschreven link, bv. "+ tot wanneer?"
+  link: { fontFamily: fonts.hand, fontSize: 21, color: colors.clay },
+  // Plus/min-teller voor het aantal personen
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 14 },
+  stepBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1.5,
+    borderColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFBF3',
+  },
+  stepBtnText: { fontFamily: fonts.serifBold, fontSize: 22, color: colors.ink, lineHeight: 26 },
+  stepValue: { fontFamily: fonts.serif, fontSize: 21, color: colors.ink, minWidth: 110, textAlign: 'center' }, // handgeschreven link, bv. "+ tot wanneer?"
   help: { fontFamily: fonts.hand, fontSize: 19, color: colors.inkSoft, marginTop: 10 },
   error: { fontFamily: fonts.sansMedium, fontSize: 14, color: colors.error, marginTop: 8 },
   note: { backgroundColor: colors.paperDeep, borderRadius: 6, padding: 16, gap: 12 },

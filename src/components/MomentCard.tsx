@@ -34,6 +34,7 @@ export function MomentCard({
   index = 0,
   myReaction,
   onReact,
+  onContact,
 }: {
   moment: Moment;
   person: User; // wie het moment deelt
@@ -41,6 +42,8 @@ export function MomentCard({
   index?: number; // positie in de lijst; gebruikt om de kaartjes afwisselend scheef te leggen
   myReaction?: string; // jouw huidige reactie op dit moment, als je er een gaf
   onReact: (emoji: string | null) => void; // reactie geven, wijzigen of (met null) weghalen
+  // Wordt aangeroepen als je op Bel of WhatsApp tikt, zodat de deler een plek kan aftellen.
+  onContact: (via: 'call' | 'whatsapp') => void;
 }) {
   const live = hasStarted(moment, now);
   const feelings = feelingsOf(moment); // één of meer gevoelens, bv. ["drinks", "eten"]
@@ -102,11 +105,17 @@ export function MomentCard({
 
       {/* Contact opnemen gebeurt buiten de app */}
       <View style={st.actions}>
-        <Pressable onPress={() => call(person)} style={[st.action, st.actionQuiet]} accessibilityRole="button">
+        <Pressable onPress={() => {
+            onContact('call');
+            call(person);
+          }} style={[st.action, st.actionQuiet]} accessibilityRole="button">
           <Feather name="phone" size={17} color={colors.ink} />
           <Text style={[st.actionText, { color: colors.ink }]}>Bel</Text>
         </Pressable>
-        <Pressable onPress={() => whatsapp(person, moment)} style={[st.action, st.actionMain]} accessibilityRole="button">
+        <Pressable onPress={() => {
+            onContact('whatsapp');
+            whatsapp(person, moment);
+          }} style={[st.action, st.actionMain]} accessibilityRole="button">
           <Feather name="message-circle" size={17} color={colors.paper} />
           <Text style={st.actionText}>WhatsApp</Text>
         </Pressable>

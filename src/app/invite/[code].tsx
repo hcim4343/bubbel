@@ -25,7 +25,7 @@ export default function InviteScreen() {
   const { acceptInvite } = useData();
 
   // undefined = nog aan het opzoeken, null = onbekende code, anders de uitnodiger.
-  const [inviter, setInviter] = useState<User | null | undefined>(undefined);
+  const [inviter, setInviter] = useState<Pick<User, 'id' | 'username'> | null | undefined>(undefined);
   const [result, setResult] = useState<InviteResult | null>(null); // uitkomst na accepteren
   const [busy, setBusy] = useState(false);
 

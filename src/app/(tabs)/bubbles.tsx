@@ -1,11 +1,14 @@
 /**
  * (tabs)/bubbles.tsx – vrienden uitnodigen en je bubbels beheren (route "/bubbles").
  *
- * Bovenaan: je eigen invite link. Stuur die naar iemand (WhatsApp, sms, ...); wie hem
- * opent en accepteert, wordt je vriend. Mensen toevoegen op naam of nummer kan bewust niet.
+ * Bovenaan: je eigen invite link én code. Stuur die naar iemand (WhatsApp, sms, ...); wie de
+ * link opent of de code hier invult, wordt je vriend. Mensen toevoegen op naam of nummer kan
+ * bewust niet.
+ * Daaronder: een veld om een code die jij kreeg in te plakken.
  * Daaronder: je vrienden.
  * Onderaan: je bubbels. Een bubbel is een groepje vrienden met een naam, bv. "Close friends".
- * Wat je met de ene bubbel deelt, ziet de andere niet.
+ * Wat je met de ene bubbel deelt, ziet de andere niet. Per bubbel kies je ook hoe de
+ * meldingen van die mensen klinken en eruitzien (geluid, kleur of stil).
  */
 import Feather from '@expo/vector-icons/Feather';
 import * as Clipboard from 'expo-clipboard';
@@ -13,16 +16,18 @@ import * as Linking from 'expo-linking';
 import React, { useState } from 'react';
 import { Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { Page } from '../../components/Page';
+import { NotifyStylePicker } from '../../components/NotifyStylePicker';
 import { PersonCheck } from '../../components/PersonCheck';
 import { Button, Field, FormError, SectionTitle } from '../../components/ui';
-import { useAuth } from '../../lib/auth';
+import { findUserByInviteCode, useAuth } from '../../lib/auth';
 import { Bubble, useData } from '../../lib/data';
+import { useNotifications } from '../../lib/notifications';
 import { colors, fonts } from '../../lib/theme';
 
 /** Kaartje met je invite link en knoppen om hem te delen of te kopiëren. */
 function InviteCard() {
   const { user, inviteCode } = useAuth();
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<'link' | 'code' | null>(null); // wat er net gekopieerd is
   if (!inviteCode) return null;
 
   // Volledige link naar het invite-scherm. Op web wordt dit bv. https://<site>/bubbel/invite/<code>,
@@ -31,12 +36,13 @@ function InviteCard() {
   // dus die zetten we er zelf voor. EXPO_BASE_URL wordt bij het bouwen ingevuld (bv. "/bubbel").
   const base = Platform.OS === 'web' ? (process.env.EXPO_BASE_URL ?? '').replace(/\/$/, '') : '';
   const link = Linking.createURL(`${base}/invite/${inviteCode}`);
-  const message = `Hey! Ik zit op Moments, zo zie je wanneer ik vrij ben. Doe mee: ${link}`;
+  const message = `Hey! Ik zit op Moments, zo zie je wanneer ik vrij ben. Doe mee: ${link} (of vul in de app mijn code in: ${inviteCode})`;
 
-  const copy = async () => {
-    await Clipboard.setStringAsync(link);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000); // "gekopieerd" na 2 seconden terug weg
+  /** Kopieert de link of enkel de code naar het klembord. */
+  const copy = async (what: 'link' | 'code' = 'link') => {
+    await Clipboard.setStringAsync(what === 'link' ? link : inviteCode);
+    setCopied(what);
+    setTimeout(() => setCopied(null), 2000); // "gekopieerd" na 2 seconden terug weg
   };
 
   const share = async () => {
@@ -53,7 +59,7 @@ function InviteCard() {
     <View style={st.invite}>
       <Text style={st.inviteTitle}>Nodig je vrienden uit</Text>
       <Text style={st.inviteText}>
-        Stuur je persoonlijke link. Wie hem opent en accepteert, wordt je vriend, {user?.username}.
+        Stuur je persoonlijke link of code. Wie de link opent of de code invult, wordt je vriend, {user?.username}.
       </Text>
       {/* De link zelf, selecteerbaar */}
       <Text selectable style={st.link} numberOfLines={2}>
@@ -61,8 +67,68 @@ function InviteCard() {
       </Text>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <Button label="Deel link" onPress={share} style={{ flex: 1 }} />
-        <Button label={copied ? 'Gekopieerd ✓' : 'Kopieer'} kind="quiet" onPress={copy} style={{ flex: 1 }} />
+        <Button label={copied === 'link' ? 'Gekopieerd ✓' : 'Kopieer link'} kind="quiet" onPress={() => copy('link')} style={{ flex: 1 }} />
       </View>
+      {/* Alleen de code, voor wie hem liever in de app intypt of plakt */}
+      <View style={st.codeRow}>
+        <Text style={st.small}>je code</Text>
+        <Text selectable style={st.code}>
+          {inviteCode}
+        </Text>
+        <Pressable onPress={() => copy('code')} hitSlop={8} accessibilityRole="button">
+          <Text style={st.copyCode}>{copied === 'code' ? 'gekopieerd ✓' : 'kopieer code'}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/**
+ * Veld om een uitnodigingscode in te plakken die je van iemand kreeg.
+ * Een volledige link plakken mag ook: we halen de code er dan zelf uit.
+ */
+function CodeInput() {
+  const { acceptInvite } = useData();
+  const [code, setCode] = useState('');
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    // Uit een geplakte link ("…/invite/abc123") alleen de code halen; spaties en de rest weg.
+    const clean = code.trim().split('/invite/').pop()?.split(/[?#\s/]/)[0] ?? '';
+    if (!clean || busy) return;
+    setBusy(true);
+    const inviter = await findUserByInviteCode(clean); // om de naam te kunnen tonen
+    const result = await acceptInvite(clean);
+    setBusy(false);
+    if (result === 'invalid') return setMessage({ ok: false, text: 'Deze code kennen we niet. Kijk hem nog eens na.' });
+    if (result === 'self') return setMessage({ ok: false, text: 'Dat is je eigen code. Stuur hem naar je vrienden.' });
+    if (result === 'already') return setMessage({ ok: true, text: `Jij en ${inviter?.username} waren al vrienden.` });
+    setCode('');
+    setMessage({ ok: true, text: `Gelukt! Jij en ${inviter?.username} zijn nu vrienden.` });
+  };
+
+  return (
+    <View style={st.codeCard}>
+      <Text style={st.inviteTitle}>Code gekregen?</Text>
+      <Text style={st.inviteText}>Plak hier de code (of link) die een vriend je stuurde.</Text>
+      <View style={st.codeInputRow}>
+        <View style={{ flex: 1 }}>
+          <Field
+            label="Uitnodigingscode"
+            placeholder="bv. 6c0bbab067bc"
+            value={code}
+            onChangeText={(v) => {
+              setCode(v);
+              setMessage(null);
+            }}
+            returnKeyType="done"
+            onSubmitEditing={submit} // Enter = toevoegen
+          />
+        </View>
+        <Button label="Voeg toe" onPress={submit} disabled={!code.trim()} loading={busy} style={{ marginTop: 14 }} />
+      </View>
+      {message ? <Text style={[st.codeMsg, { color: message.ok ? colors.moss : colors.error }]}>{message.text}</Text> : null}
     </View>
   );
 }
@@ -75,6 +141,7 @@ function InviteCard() {
  */
 function BubbleEditor({ bubble, onDone }: { bubble: Bubble | null; onDone: () => void }) {
   const { friends, saveBubble, deleteBubble } = useData();
+  const { styleForBubble, setBubbleStyle } = useNotifications();
   const [name, setName] = useState(bubble?.name ?? '');
   const [memberIds, setMemberIds] = useState<string[]>(bubble?.memberIds ?? []);
   const [formError, setFormError] = useState<string | null>(null);
@@ -121,6 +188,17 @@ function BubbleEditor({ bubble, onDone }: { bubble: Bubble | null; onDone: () =>
           )}
         </View>
 
+        {/* Hoe meldingen van deze bubbel klinken en eruitzien (alleen voor jou).
+            Wordt meteen bewaard; kan pas als de bubbel bestaat. */}
+        <View>
+          <Text style={st.small}>Meldingen van deze bubbel</Text>
+          {bubble ? (
+            <NotifyStylePicker value={styleForBubble(bubble.id)} onChange={(v) => setBubbleStyle(bubble.id, v)} />
+          ) : (
+            <Text style={st.help}>na het maken kies je hier een geluid en kleur</Text>
+          )}
+        </View>
+
         <FormError message={formError} />
         <Button label={bubble ? 'Opslaan' : 'Maak bubbel'} onPress={save} disabled={friends.length === 0} />
         <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -153,6 +231,7 @@ export default function BubblesScreen() {
   return (
     <Page title="Vrienden & bubbels" subtitle="wat je in de ene bubbel deelt, ziet de andere niet" onRefresh={reload}>
       <InviteCard />
+      <CodeInput />
 
       {/* Je vrienden */}
       <View style={st.section}>
@@ -238,6 +317,27 @@ const st = StyleSheet.create({
   },
   inviteTitle: { fontFamily: fonts.serif, fontSize: 24, color: colors.ink, letterSpacing: -0.5 },
   inviteText: { fontFamily: fonts.sans, fontSize: 15, lineHeight: 21, color: colors.inkSoft },
+  // Je eigen code, los van de link
+  codeRow: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+  code: { fontFamily: fonts.serifBold, fontSize: 18, color: colors.ink, letterSpacing: 1 },
+  copyCode: { fontFamily: fonts.hand, fontSize: 19, color: colors.clay },
+  // Kaartje om een gekregen code in te plakken
+  codeCard: {
+    marginTop: 18,
+    backgroundColor: '#FFFBF3',
+    borderRadius: 6,
+    padding: 18,
+    gap: 10,
+    borderLeftWidth: 4,
+    borderLeftColor: colors.sage,
+    shadowColor: '#5A3A1A',
+    shadowOpacity: 0.1,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 2,
+  },
+  codeInputRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  codeMsg: { fontFamily: fonts.sansMedium, fontSize: 14 },
   link: {
     fontFamily: fonts.sansMedium,
     fontSize: 13,
