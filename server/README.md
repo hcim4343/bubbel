@@ -56,3 +56,4 @@ EXPO_PUBLIC_API_URL=http://localhost:3000 npx expo start --web
 
 Daarna: meldingen aanzetten op het tabblad "ik". De app registreert het toestel bij de
 server, en de server stuurt een melding als iemand iets met je deelt, ook als de app dicht is.
+
